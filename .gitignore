@@ -1,0 +1,20 @@
+# Local settings and logs: never commit these
+config.ini
+*.log
+*.log.*
+
+# Runtime files written by the agent and the tray app
+status.json
+.published_components.json
+.agent.lock
+.tray_state.json
+.privacy.json
+*.tmp
+requests/
+cache/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/

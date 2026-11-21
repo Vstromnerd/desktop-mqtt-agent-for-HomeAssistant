@@ -1,0 +1,6 @@
+# Windows extras: volume/audio output (pycaw) and what is playing (winrt).
+# Optional: the agent works without them; INSTALL.bat installs them when it can.
+pycaw>=20240210
+winrt-runtime>=2.0
+winrt-Windows.Foundation>=2.0
+winrt-Windows.Media.Control>=2.0
