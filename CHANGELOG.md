@@ -2,6 +2,12 @@
 
 > **Linux:** the features added since 1.4 are written for Linux but not yet tested on a real Linux desktop. Windows is tested.
 
+## 1.8.0
+
+- **Updates from Home Assistant:** an *Agent* update entity shows the installed version and the newest one on GitHub, checked every 6 hours. *Install* downloads the new version over the agent's folder (keeping `config.ini` and the stored password), updates the Python packages and restarts the agent. Turn it off with `updates = false`.
+- **Notification tags:** `tag` replaces an earlier notification with the same tag, and the message `clear_notification` with that tag removes it, as in the mobile app.
+- The tray app's "new version" check now looks at the main branch too (there were no GitHub releases, so it never found one).
+
 ## 1.7.0
 
 - Notifications can open a link: `url` (or `clickAction`) opens when the notification is clicked, and a button with `uri` opens its link, in the same layout as the mobile app. Only http and https links are opened.

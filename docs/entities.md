@@ -49,6 +49,7 @@ The setting in brackets turns an entity on or off; see [Configuration](configura
 | Privacy mode | Switch | always |
 | Notification | Notify | `notifications` |
 | Action | Event | always |
+| Agent | Update: installed and newest version, with *Install* | `updates` |
 | One button per line in `[commands]` | Button | `[commands]` |
 
 ## MQTT topics
@@ -60,7 +61,8 @@ The setting in brackets turns an entity on or off; see [Configuration](configura
 | `homeassistant/device/<id>/config` | Discovery (retained) |
 | `desktop_mqtt_agent/<id>/state` | JSON with all readings |
 | `desktop_mqtt_agent/<id>/availability` | `online` / `offline` (retained, also the last will) |
-| `desktop_mqtt_agent/<id>/command` | `lock`, `screen_off`, `sleep`, `shutdown`, `restart`, `logoff`, `cancel`, `play_pause`, `next`, `previous`, `volume_up`, `volume_down`, `mute`, `run:<name>` |
+| `desktop_mqtt_agent/<id>/update` | JSON with `installed_version` and `latest_version` (retained) |
+| `desktop_mqtt_agent/<id>/command` | `update`, `lock`, `screen_off`, `sleep`, `shutdown`, `restart`, `logoff`, `cancel`, `play_pause`, `next`, `previous`, `volume_up`, `volume_down`, `mute`, `run:<name>` |
 | `desktop_mqtt_agent/<id>/set/<name>` | `volume`, `muted`, `audio_output`, `power_mode`, `sleep_timer`, `clipboard`, `privacy` |
-| `desktop_mqtt_agent/<id>/notify` | Text, or JSON with `title`, `message`, `actions`, `image`, `priority` |
+| `desktop_mqtt_agent/<id>/notify` | Text, or JSON with `title`, `message`, `actions`, `image`, `url`, `tag`, `priority` |
 | `desktop_mqtt_agent/<id>/event` | Action events: JSON with `event_type`, `action`, `title`, `source` |

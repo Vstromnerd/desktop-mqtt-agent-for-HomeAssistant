@@ -43,6 +43,7 @@ The agent watches the file and applies changes within a few seconds, without a r
 | `clipboard` | `true` | Clipboard text entity |
 | `extra_disks` | `true` | Usage of drives other than the system drive |
 | `restart_pending` | `true` | *Restart pending* after updates |
+| `updates` | `true` | *Agent* update entity: shows a new version on GitHub and installs it from Home Assistant |
 
 Lock, Screen off, Privacy mode and the Action event are always available.
 
@@ -92,7 +93,7 @@ Office light = office_light
 
 ## Security
 
-- Anyone who can publish to the broker can use the controls of the PC: power buttons, own commands, notifications, clipboard. Use a broker with authentication, and turn off what you don't need (for example `allow_power_commands = false`).
+- Anyone who can publish to the broker can use the controls of the PC: power buttons, own commands, notifications, clipboard, and installing an update (always from this project's GitHub repository, never from a link in a message). Use a broker with authentication, and turn off what you don't need (for example `allow_power_commands = false`).
 - Own commands only run what is in `config.ini`; MQTT can only choose one of them by name.
 - The agent sends only the process name of the active app, never window titles. [Privacy mode](notifications.md#privacy-mode) stops sending the active app, media information and camera/microphone status.
 - Windows: the MQTT password is kept in Windows Credential Manager. Linux: it stays in `config.ini`, readable only by you.
