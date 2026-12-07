@@ -28,7 +28,9 @@ The PC then appears under **Settings → Devices & services → MQTT**.
 
 ### Upgrading
 
-Extract the new version over the existing folder and run `INSTALL.bat` again. The existing `config.ini`, the stored password and all entity IDs are kept.
+From version 1.8 on, Home Assistant shows an *Agent* update for each PC when a new version is on GitHub: press *Install*. The agent then updates itself and restarts within a minute.
+
+By hand: extract the new version over the existing folder and run `INSTALL.bat` again. The existing `config.ini`, the stored password and all entity IDs are kept.
 
 Upgrading from *HA PC Agent*: run `INSTALL.bat` as well. It removes the old scheduled task, and the agent takes over the stored password. Add `language = nl` under `[device]` to keep Dutch entity names.
 

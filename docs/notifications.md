@@ -40,9 +40,21 @@ data:
 | `actions` | Up to 5 buttons: `{"action": "<id>", "title": "<label>"}`. A press fires the Action event. A button with `"uri": "https://..."` opens that link instead, as in the mobile app. |
 | `image` | URL that the PC can download, or a file path on the PC. Shown large in the notification. |
 | `url` | Link that opens when the notification itself is clicked. `clickAction` (Android app layout) works too. Only `http` and `https` links are opened. |
+| `tag` | A later notification with the same tag replaces this one. Send the message `clear_notification` with this tag to remove it. |
 | `priority` | `high` shows an important notification (Windows 11) or a critical one (Linux) |
 
 Fields may also be placed under `data`, as with the mobile app.
+
+### Replacing and removing a notification
+
+As in the mobile app, a `tag` ties notifications together. A new notification with the same tag replaces the old one, and the message `clear_notification` removes it:
+
+```yaml
+action: mqtt.publish
+data:
+  topic: desktop_mqtt_agent/my_pc/notify
+  payload: '{"message": "clear_notification", "tag": "laundry"}'
+```
 
 ### Through the notify entity
 

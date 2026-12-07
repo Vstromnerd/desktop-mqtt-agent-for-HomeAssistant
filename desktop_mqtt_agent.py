@@ -39,7 +39,7 @@ import psutil
 APP_NAME = "Desktop MQTT Agent for Home Assistant"
 APP_SHORT = "Desktop MQTT Agent"   # older name; still used to recognise our tray icon
 APP_SLUG = "desktop_mqtt_agent"
-VERSION = "1.7.0"
+VERSION = "1.8.0"
 BASE_DIR = Path(__file__).resolve().parent
 IS_WINDOWS = sys.platform == "win32"
 IS_LINUX = sys.platform.startswith("linux")
@@ -88,7 +88,7 @@ NAMES = {
         "gpu_mem": "GPU memory usage", "gpu_power": "GPU power",
         "logoff_btn": "Log off", "sleep_timer": "Sleep timer", "timer_off": "Off",
         "cancel_btn": "Cancel shut down", "clipboard": "Clipboard",
-        "action_event": "Action", "privacy": "Privacy mode",
+        "action_event": "Action", "privacy": "Privacy mode", "update": "Agent",
         "cpu_temp": "CPU temperature", "gpu_temp": "GPU temperature", "gpu_load": "GPU usage",
         "model": "Windows PC", "model_linux": "Linux PC",
         "disk_linux": "System disk usage",
@@ -115,7 +115,7 @@ NAMES = {
         "gpu_mem": "GPU-geheugengebruik", "gpu_power": "GPU-vermogen",
         "logoff_btn": "Afmelden", "sleep_timer": "Slaaptimer", "timer_off": "Uit",
         "cancel_btn": "Afsluiten annuleren", "clipboard": "Klembord",
-        "action_event": "Actie", "privacy": "Privacymodus",
+        "action_event": "Actie", "privacy": "Privacymodus", "update": "Agent",
         "cpu_temp": "CPU-temperatuur", "gpu_temp": "GPU-temperatuur", "gpu_load": "GPU-gebruik",
         "model": "Windows-pc", "model_linux": "Linux-pc",
         "disk_linux": "Systeemschijf gebruik",
@@ -147,7 +147,8 @@ DEFAULTS = {
               "media_controls": "true", "notifications": "true",
               "camera_mic": "true", "network_speed": "true",
               "audio_control": "true", "media_info": "true", "power_mode": "true",
-              "clipboard": "true", "extra_disks": "true", "restart_pending": "true"},
+              "clipboard": "true", "extra_disks": "true", "restart_pending": "true",
+              "updates": "true"},
     "lhm": {"enabled": "false", "url": "http://localhost:8085/data.json",
             "cpu_temp": "Temperatures/Core (Tctl/Tdie)",
             "gpu_temp": "Temperatures/GPU Core",
@@ -744,10 +745,16 @@ _WIN_TOAST_SCRIPT = r"""
 $ErrorActionPreference = 'Stop'
 [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null
 [Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime] | Out-Null
+if ($env:DMA_CLEAR) {
+    [Windows.UI.Notifications.ToastNotificationManager]::History.Remove(
+        $env:DMA_CLEAR, 'dma', $env:DMA_APPID)
+    return
+}
 $xml = New-Object Windows.Data.Xml.Dom.XmlDocument
 $xml.LoadXml($env:DMA_XML)
-[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($env:DMA_APPID).Show(
-    [Windows.UI.Notifications.ToastNotification]::new($xml))
+$toast = [Windows.UI.Notifications.ToastNotification]::new($xml)
+if ($env:DMA_TAG) { $toast.Tag = $env:DMA_TAG; $toast.Group = 'dma' }
+[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($env:DMA_APPID).Show($toast)
 """
 
 
@@ -924,14 +931,47 @@ def _linux_watch_actions():
         time.sleep(10)
 
 
-def show_notification(title, message, actions=None, image=None, high=False, url=None):
+_LINUX_NOTIFY_TAGS = {}      # tag -> notification id (to replace or close it)
+
+
+def _clean_tag(tag):
+    return re.sub(r"[^A-Za-z0-9_.-]+", "_", str(tag))[:64] if tag else None
+
+
+def _run_toast_script(env_extra):
+    encoded = base64.b64encode(_WIN_TOAST_SCRIPT.encode("utf-16-le")).decode()
+    env = dict(os.environ, DMA_APPID=_windows_app_id(), **env_extra)
+    subprocess.Popen(["powershell.exe", "-NoProfile", "-NonInteractive",
+                      "-EncodedCommand", encoded], env=env,
+                     creationflags=CREATE_NO_WINDOW)
+
+
+def clear_notification(tag):
+    """Removes the notification with this tag (from the screen and the notification centre)."""
+    tag = _clean_tag(tag)
+    if not tag:
+        return
+    if IS_WINDOWS:
+        _run_toast_script({"DMA_CLEAR": tag})
+        return
+    nid = _LINUX_NOTIFY_TAGS.pop(tag, None)
+    if nid is not None:
+        _run(["gdbus", "call", "--session", "--dest", "org.freedesktop.Notifications",
+              "--object-path", "/org/freedesktop/Notifications",
+              "--method", "org.freedesktop.Notifications.CloseNotification", str(nid)])
+
+
+def show_notification(title, message, actions=None, image=None, high=False, url=None, tag=None):
     """Desktop notification, optionally with buttons, an image and high priority.
 
     The text travels as data (env/escaped), never as code.
     actions: [(id, label)] or [(id, label, link)]. A press is sent to Home Assistant as
     an 'Action' event; a button with an http(s) link opens that link instead.
     url: http(s) link opened when the notification itself is clicked.
+    tag: a later notification with the same tag replaces this one; clear_notification(tag)
+    removes it.
     """
+    tag = _clean_tag(tag)
     actions = [(_clean_action_id(a[0]), str(a[1])[:60], _clean_url(a[2]) if len(a) > 2 else None)
                for a in (actions or [])][:5]
     url = _clean_url(url)
@@ -960,11 +1000,7 @@ def show_notification(title, message, actions=None, image=None, high=False, url=
                              f"arguments={quoteattr(uri)}/>")
             parts.append("</actions>")
         parts.append("</toast>")
-        encoded = base64.b64encode(_WIN_TOAST_SCRIPT.encode("utf-16-le")).decode()
-        env = dict(os.environ, DMA_XML="".join(parts), DMA_APPID=_windows_app_id())
-        subprocess.Popen(["powershell.exe", "-NoProfile", "-NonInteractive",
-                          "-EncodedCommand", encoded], env=env,
-                         creationflags=CREATE_NO_WINDOW)
+        _run_toast_script({"DMA_XML": "".join(parts), "DMA_TAG": tag or ""})
         return
     global _linux_action_monitor
     linux_actions = [(a, label) for a, label, _link in actions]
@@ -982,12 +1018,19 @@ def show_notification(title, message, actions=None, image=None, high=False, url=
     res = _run(["gdbus", "call", "--session", "--dest", "org.freedesktop.Notifications",
                 "--object-path", "/org/freedesktop/Notifications",
                 "--method", "org.freedesktop.Notifications.Notify",
-                _gvariant_string(APP_NAME), "0", _gvariant_string("dialog-information"),
+                _gvariant_string(APP_NAME), str(_LINUX_NOTIFY_TAGS.get(tag, 0)),
+                _gvariant_string("dialog-information"),
                 _gvariant_string(title), _gvariant_string(message), action_list,
                 hint_text, "-1"])
     if res is None:
         log.warning("Notification could not be shown (no notification service?)")
         return
+    if tag:
+        match = re.search(r"(\d+)", res)
+        if match:
+            _LINUX_NOTIFY_TAGS[tag] = int(match.group(1))
+            if len(_LINUX_NOTIFY_TAGS) > 50:
+                _LINUX_NOTIFY_TAGS.pop(next(iter(_LINUX_NOTIFY_TAGS)))
     if linux_actions:
         match = re.search(r"(\d+)", res)
         if match:
@@ -1001,6 +1044,115 @@ def show_notification(title, message, actions=None, image=None, high=False, url=
             _linux_action_monitor = threading.Thread(target=_linux_watch_actions,
                                                      daemon=True, name="notify-actions")
             _linux_action_monitor.start()
+
+
+# --------------------------------------------------------------------------- #
+# Updates from GitHub (the 'Agent' update entity in Home Assistant)
+# --------------------------------------------------------------------------- #
+GITHUB_REPO = "Vstromnerd/desktop-mqtt-agent-for-HomeAssistant"
+GITHUB_BRANCH = "main"
+UPDATE_CHECK_HOURS = 6
+UPDATE_KEEP = {"config.ini", "status.json", ".published_components.json"}  # never overwritten
+UPDATE = {"latest": None, "checked": 0.0, "in_progress": False, "error": ""}
+TASK_NAME = "Desktop MQTT Agent"   # Windows scheduled task made by setup.ps1
+
+
+def _version_tuple(text):
+    return tuple(int(x) for x in re.findall(r"\d+", str(text))[:3])
+
+
+def latest_version():
+    """VERSION of the agent on GitHub's main branch, or None."""
+    url = (f"https://raw.githubusercontent.com/{GITHUB_REPO}/{GITHUB_BRANCH}/"
+           "desktop_mqtt_agent.py")
+    req = urllib.request.Request(url, headers={"User-Agent": APP_SLUG})
+    with urllib.request.urlopen(req, timeout=15) as resp:
+        head = resp.read(8192).decode("utf-8", errors="ignore")
+    match = re.search(r'^VERSION = "([^"]+)"', head, re.M)
+    return match.group(1) if match else None
+
+
+def check_for_update(force=False):
+    """Refreshes UPDATE['latest'] at most every few hours (in a thread)."""
+    if not force and time.time() - UPDATE["checked"] < UPDATE_CHECK_HOURS * 3600:
+        return
+    UPDATE["checked"] = time.time()
+
+    def work():
+        try:
+            found = latest_version()
+            if found:
+                if found != UPDATE["latest"]:
+                    log.info("Newest version on GitHub: %s (running %s)", found, VERSION)
+                UPDATE["latest"] = found
+        except Exception as exc:  # noqa: BLE001 - offline, rate limit: try again later
+            log.debug("Update check failed: %s", exc)
+            UPDATE["checked"] = time.time() - UPDATE_CHECK_HOURS * 3600 + 900  # retry in 15 min
+    threading.Thread(target=work, daemon=True, name="update-check").start()
+
+
+def install_update(on_done):
+    """Downloads the main branch from GitHub over the agent's folder, updates the Python
+    packages and restarts the agent. config.ini and the stored password are kept.
+    Only the fixed GitHub repository above is used, never a URL from MQTT."""
+    import io
+    import shutil
+    import zipfile
+    try:
+        url = f"https://codeload.github.com/{GITHUB_REPO}/zip/refs/heads/{GITHUB_BRANCH}"
+        req = urllib.request.Request(url, headers={"User-Agent": APP_SLUG})
+        with urllib.request.urlopen(req, timeout=60) as resp:
+            data = resp.read(50_000_000)
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            names = [n for n in archive.namelist() if not n.endswith("/")]
+            root = names[0].split("/", 1)[0] + "/"
+            if f"{root}desktop_mqtt_agent.py" not in names:
+                raise ValueError("unexpected archive layout")
+            base = BASE_DIR.resolve()
+            for name in names:
+                rel = name[len(root):]
+                target = (BASE_DIR / rel).resolve()
+                if not rel or rel in UPDATE_KEEP or base not in target.parents:
+                    continue
+                target.parent.mkdir(parents=True, exist_ok=True)
+                with archive.open(name) as src, open(target, "wb") as dst:
+                    shutil.copyfileobj(src, dst)
+        log.info("Update downloaded; updating Python packages")
+        python = sys.executable
+        if python.lower().endswith("pythonw.exe"):
+            python = python[:-11] + "python.exe"
+        reqs = ["requirements.txt"] + (["requirements-windows.txt"] if IS_WINDOWS else [])
+        for req_file in reqs:
+            if (BASE_DIR / req_file).is_file():
+                try:
+                    subprocess.run([python, "-m", "pip", "install", "--quiet", "--upgrade",
+                                    "-r", str(BASE_DIR / req_file)], cwd=str(BASE_DIR),
+                                   capture_output=True, timeout=600,
+                                   creationflags=CREATE_NO_WINDOW if IS_WINDOWS else 0)
+                except (OSError, subprocess.TimeoutExpired) as exc:
+                    log.warning("Updating packages from %s failed: %s", req_file, exc)
+    except Exception as exc:  # noqa: BLE001
+        log.exception("Update failed")
+        UPDATE.update(in_progress=False, error=str(exc)[:200])
+        on_done(False)
+        return
+    log.info("Update installed; restarting the agent")
+    on_done(True)
+
+
+def restart_agent():
+    """Starts the agent again after this copy has stopped (the instance lock is freed then)."""
+    if IS_WINDOWS:
+        script = BASE_DIR / "desktop_mqtt_agent.py"
+        exe = sys.executable
+        if exe.lower().endswith("python.exe"):
+            exe = exe[:-10] + "pythonw.exe"
+        # The scheduled task if it exists, otherwise the script directly.
+        cmd = (f'timeout /t 5 /nobreak >nul & schtasks /Run /TN "{TASK_NAME}" >nul 2>&1 '
+               f'|| start "" "{exe}" "{script}"')
+        subprocess.Popen(["cmd.exe", "/c", cmd], creationflags=CREATE_NO_WINDOW
+                         | subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP)
+    # Linux: the systemd service has Restart=on-failure; main() exits with code 3.
 
 
 def run_custom_command(command):
@@ -1441,6 +1593,8 @@ class Agent:
         self.clipboard = cfg.getboolean("agent", "clipboard")
         self.drives = extra_drives() if cfg.getboolean("agent", "extra_disks") else {}
         self.check_restart = cfg.getboolean("agent", "restart_pending")
+        self.updates = cfg.getboolean("agent", "updates")
+        self.update_published = None
         self.restart_state, self.restart_checked = None, 0
         if self.check_restart:
             self.restart_state, self.restart_checked = restart_pending(), time.time()
@@ -1477,6 +1631,7 @@ class Agent:
         self.notify_topic = f"{base}/notify"
         self.set_topic = f"{base}/set"        # set/<name>: volume, muted, audio_output, ...
         self.event_topic = f"{base}/event"    # 'Action' events (notification + tray buttons)
+        self.update_topic = f"{base}/update"  # installed and newest version (update entity)
         self.discovery_topic = f"{self.prefix}/device/{self.device_id}/config"
 
         self.client = None
@@ -1488,6 +1643,7 @@ class Agent:
         self.stop_reason = ""
         self.discovery_pending = False
         self.reload_requested = False   # set when config.ini changed
+        self.update_restart = False     # set after an update was installed
         self.retire_device = False      # set when the device ID changed
         psutil.cpu_percent(interval=None)  # prime the first CPU reading
 
@@ -1634,6 +1790,15 @@ class Agent:
         if self.media:
             for key, (payload, icon) in MEDIA_BUTTONS.items():
                 cmps[key] = self._button(key, payload, icon)
+        if self.updates:
+            cmps["update"] = {
+                "p": "update", "name": self.t["update"],
+                "unique_id": f"{self.device_id}_update",
+                "state_topic": self.update_topic,
+                "command_topic": self.command_topic, "payload_install": "update",
+                "entity_category": "config", "device_class": "firmware",
+                "icon": "mdi:update",
+            }
         if self.notifications:
             cmps["notify"] = {
                 "p": "notify", "name": self.t["notify"],
@@ -1800,6 +1965,38 @@ class Agent:
         info = self.client.publish(self.avail_topic, "offline", qos=1, retain=True)
         info.wait_for_publish(timeout=3)
 
+    def publish_update_state(self, force=False):
+        if not self.updates or self.client is None or not self.client.is_connected():
+            return
+        check_for_update()
+        latest = UPDATE["latest"] or VERSION
+        if _version_tuple(latest) < _version_tuple(VERSION):
+            latest = VERSION  # running a newer copy than GitHub's main branch
+        state = {"installed_version": VERSION, "latest_version": latest,
+                 "title": APP_NAME, "in_progress": UPDATE["in_progress"],
+                 "release_url": f"https://github.com/{GITHUB_REPO}/blob/{GITHUB_BRANCH}/CHANGELOG.md"}
+        if force or state != self.update_published:
+            self.client.publish(self.update_topic, json.dumps(state), qos=1, retain=True)
+            self.update_published = state
+
+    def start_update(self):
+        if not self.updates:
+            log.warning("Update refused (updates = false)")
+            return
+        if UPDATE["in_progress"]:
+            return
+        UPDATE.update(in_progress=True, error="")
+        self.publish_update_state()
+
+        def done(ok):
+            if ok:
+                self.update_restart = True
+                self.stop_event.set()
+            else:
+                self.publish_update_state()
+        threading.Thread(target=install_update, args=(done,), daemon=True,
+                         name="update").start()
+
     def handle_command(self, payload: str):
         log.info("Command received: %s", payload)
         if payload == "lock":
@@ -1820,6 +2017,9 @@ class Agent:
                 log.warning("Media command '%s' refused (media_controls = false)", payload)
                 return
             media_action(payload)
+            return
+        if payload == "update":
+            self.start_update()
             return
         if payload.startswith("run:"):
             slug = payload[4:]
@@ -1936,7 +2136,8 @@ class Agent:
     def handle_notification(self, payload: str):
         if not self.notifications:
             return
-        title, message, actions, image, high, url = "Home Assistant", payload, [], None, False, None
+        title, message, actions, image, high, url, tag = ("Home Assistant", payload, [], None,
+                                                          False, None, None)
         try:  # JSON from mqtt.publish: title, message, actions, image, priority
             data = json.loads(payload)
         except ValueError:
@@ -1956,11 +2157,17 @@ class Agent:
             # click opens a link: 'url' (iOS app layout) or 'clickAction' (Android app layout)
             url = (data.get("url") or extra.get("url") or data.get("clickAction")
                    or extra.get("clickAction"))
+            tag = data.get("tag") or extra.get("tag")
+        if message == "clear_notification":  # as in the mobile app: remove by tag
+            if tag:
+                log.info("Notification removed (tag)")
+                clear_notification(tag)
+            return
             high = str(data.get("priority") or extra.get("priority") or "").lower() in (
                 "high", "urgent", "critical")
         if message:
             log.info("Notification received")
-            show_notification(title[:200], message[:2000], actions, image, high, url)
+            show_notification(title[:200], message[:2000], actions, image, high, url, tag)
 
     # ---- MQTT ------------------------------------------------------------ #
     def _publish_discovery(self, client):
@@ -1976,6 +2183,7 @@ class Agent:
         client.publish(self.discovery_topic, json.dumps(self.discovery_payload(removed)),
                        qos=1, retain=True)
         client.publish(self.avail_topic, "online", qos=1, retain=True)
+        self.update_published = None  # send the update state again after discovery
         published[self.device_id] = current
         write_json_atomic(PUBLISHED_FILE, published)
 
@@ -2171,6 +2379,7 @@ class Agent:
                 self.client.publish(self.avail_topic, "online", qos=1, retain=True)
                 self.client.publish(self.state_topic,
                                     json.dumps(self.last_state, default=str), qos=0)
+                self.publish_update_state()
             except (KeyboardInterrupt, SystemExit):
                 raise
             except BaseException:  # noqa: BLE001
@@ -2365,6 +2574,10 @@ def main():
             log.exception("The agent stopped because of an error; starting again in 10 s")
             time.sleep(10)
             continue
+        if agent.update_restart:
+            restart_agent()
+            log.info("Agent stops for the update and starts again")
+            sys.exit(3)  # Linux: systemd (Restart=on-failure) starts the new version
         if not agent.reload_requested:
             log.info("Agent stopped (%s)", agent.stop_reason or "end of run")
             break

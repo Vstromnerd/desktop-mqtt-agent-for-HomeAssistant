@@ -919,15 +919,10 @@ def _version_tuple(text):
 
 
 def latest_release():
-    """(version, url) of the newest GitHub release, or None."""
-    import urllib.request
-    req = urllib.request.Request(f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest",
-                                 headers={"Accept": "application/vnd.github+json",
-                                          "User-Agent": core.APP_SLUG})
-    with urllib.request.urlopen(req, timeout=10) as resp:
-        data = json.loads(resp.read().decode("utf-8"))
-    tag = str(data.get("tag_name") or "").lstrip("vV")
-    return (tag, data.get("html_url") or f"https://github.com/{GITHUB_REPO}/releases") if tag else None
+    """(version, url) of the newest version on GitHub's main branch, or None.
+    Uses the agent's own check, so the tray and the update entity in Home Assistant agree."""
+    found = core.latest_version()
+    return (found, f"https://github.com/{GITHUB_REPO}/blob/main/CHANGELOG.md") if found else None
 
 
 def _load_tray_state():
@@ -1070,8 +1065,9 @@ class Tray(QObject):
         self.update_action.setText(f"Update available: version {version}")
         self.update_action.setVisible(True)
         if _load_tray_state().get("notified_version") != version:
-            self.tray.showMessage(core.APP_NAME, f"Version {version} is available. "
-                                  "Open the tray menu to download it.",
+            self.tray.showMessage(core.APP_NAME, f"Version {version} is available. Install it "
+                                  "with the Agent update in Home Assistant, or download it "
+                                  "from the tray menu.",
                                   self.icons["connected"], 10000)
             _save_tray_state(notified_version=version)
 
