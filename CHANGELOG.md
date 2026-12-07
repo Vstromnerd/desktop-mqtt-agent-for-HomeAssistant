@@ -2,6 +2,11 @@
 
 > **Linux:** the features added since 1.4 are written for Linux but not yet tested on a real Linux desktop. Windows is tested.
 
+## 1.7.0
+
+- Notifications can open a link: `url` (or `clickAction`) opens when the notification is clicked, and a button with `uri` opens its link, in the same layout as the mobile app. Only http and https links are opened.
+- Docs: sending JSON with buttons and links through the notify entity.
+
 ## 1.6.3
 
 - Renamed to **Desktop MQTT Agent for Home Assistant** (title, tray app, window, notifications, Start menu and application menu entries, manufacturer in Home Assistant). Task names, folders, MQTT topics and entity IDs stay the same.

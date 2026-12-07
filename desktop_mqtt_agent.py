@@ -39,7 +39,7 @@ import psutil
 APP_NAME = "Desktop MQTT Agent for Home Assistant"
 APP_SHORT = "Desktop MQTT Agent"   # older name; still used to recognise our tray icon
 APP_SLUG = "desktop_mqtt_agent"
-VERSION = "1.6.3"
+VERSION = "1.7.0"
 BASE_DIR = Path(__file__).resolve().parent
 IS_WINDOWS = sys.platform == "win32"
 IS_LINUX = sys.platform.startswith("linux")
@@ -818,6 +818,23 @@ def _clean_action_id(text):
     return re.sub(r"[^A-Za-z0-9_.-]+", "_", str(text))[:64] or "action"
 
 
+def _clean_url(url):
+    """Only http(s) links may be opened from a notification, nothing else (file:, ms-settings:...)."""
+    url = str(url or "").strip()
+    return url[:2000] if re.match(r"https?://[^\s\"<>]+$", url) else None
+
+
+def open_url(url):
+    url = _clean_url(url)
+    if not url:
+        return
+    if IS_WINDOWS:
+        os.startfile(url)  # noqa: S606 - http(s) only, see _clean_url
+    else:
+        subprocess.Popen(["xdg-open", url], start_new_session=True,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
 _protocol_registered = False
 
 
@@ -894,40 +911,50 @@ def _linux_watch_actions():
                 if not match:
                     continue
                 labels = _LINUX_NOTIFY_ACTIONS.pop(int(match.group(1)), None)
-                if labels is not None and match.group(2) in labels:
+                if labels is None or match.group(2) not in labels:
+                    continue
+                label, link = labels[match.group(2)]
+                if link:
+                    open_url(link)
+                else:
                     queue_request({"type": "event", "action": match.group(2),
-                                   "title": labels[match.group(2)], "source": "notification"})
+                                   "title": label, "source": "notification"})
         except OSError as exc:
             log.debug("Notification button monitor: %s", exc)
         time.sleep(10)
 
 
-def show_notification(title, message, actions=None, image=None, high=False):
+def show_notification(title, message, actions=None, image=None, high=False, url=None):
     """Desktop notification, optionally with buttons, an image and high priority.
 
     The text travels as data (env/escaped), never as code.
-    actions: [(id, label)] — a press is sent to Home Assistant as an 'Action' event.
+    actions: [(id, label)] or [(id, label, link)]. A press is sent to Home Assistant as
+    an 'Action' event; a button with an http(s) link opens that link instead.
+    url: http(s) link opened when the notification itself is clicked.
     """
-    actions = [(_clean_action_id(a), str(label)[:60]) for a, label in (actions or [])][:5]
+    actions = [(_clean_action_id(a[0]), str(a[1])[:60], _clean_url(a[2]) if len(a) > 2 else None)
+               for a in (actions or [])][:5]
+    url = _clean_url(url)
     picture = _fetch_image(image)
     if IS_WINDOWS:
         from xml.sax.saxutils import escape, quoteattr
-        parts = [f'<toast{" scenario=" + quoteattr("urgent") if high else ""}>',
+        launch = f" launch={quoteattr(url)} activationType=\"protocol\"" if url else ""
+        parts = [f'<toast{" scenario=" + quoteattr("urgent") if high else ""}{launch}>',
                  '<visual><binding template="ToastGeneric">',
                  f"<text>{escape(title)}</text><text>{escape(message)}</text>"]
         if picture:
             parts.append(f'<image placement="hero" src={quoteattr(picture.resolve().as_uri())}/>')
         parts.append("</binding></visual>")
-        if actions:
+        if any(not link for _a, _l, link in actions):
             try:
                 _register_protocol()
             except OSError as exc:
                 log.warning("Notification buttons unavailable: %s", exc)
-                actions = []
+                actions = [a for a in actions if a[2]]
         if actions:
             parts.append("<actions>")
-            for action_id, label in actions:
-                uri = f"{PROTOCOL}:action?" + urllib.parse.urlencode(
+            for action_id, label, link in actions:
+                uri = link or f"{PROTOCOL}:action?" + urllib.parse.urlencode(
                     {"id": action_id, "title": label})
                 parts.append(f'<action content={quoteattr(label)} activationType="protocol" '
                              f"arguments={quoteattr(uri)}/>")
@@ -940,7 +967,10 @@ def show_notification(title, message, actions=None, image=None, high=False):
                          creationflags=CREATE_NO_WINDOW)
         return
     global _linux_action_monitor
-    action_list = "[" + ", ".join(_gvariant_string(x) for pair in actions for x in pair) + "]"
+    linux_actions = [(a, label) for a, label, _link in actions]
+    if url:
+        linux_actions.insert(0, ("default", title or "Open"))
+    action_list = "[" + ", ".join(_gvariant_string(x) for pair in linux_actions for x in pair) + "]"
     if action_list == "[]":
         action_list = "@as []"
     hints = []
@@ -958,10 +988,13 @@ def show_notification(title, message, actions=None, image=None, high=False):
     if res is None:
         log.warning("Notification could not be shown (no notification service?)")
         return
-    if actions:
+    if linux_actions:
         match = re.search(r"(\d+)", res)
         if match:
-            _LINUX_NOTIFY_ACTIONS[int(match.group(1))] = dict(actions)
+            buttons = {a: (label, link) for a, label, link in actions}
+            if url:
+                buttons["default"] = (title, url)
+            _LINUX_NOTIFY_ACTIONS[int(match.group(1))] = buttons
             if len(_LINUX_NOTIFY_ACTIONS) > 50:
                 _LINUX_NOTIFY_ACTIONS.pop(next(iter(_LINUX_NOTIFY_ACTIONS)))
         if _linux_action_monitor is None:
@@ -1903,7 +1936,7 @@ class Agent:
     def handle_notification(self, payload: str):
         if not self.notifications:
             return
-        title, message, actions, image, high = "Home Assistant", payload, [], None, False
+        title, message, actions, image, high, url = "Home Assistant", payload, [], None, False, None
         try:  # JSON from mqtt.publish: title, message, actions, image, priority
             data = json.loads(payload)
         except ValueError:
@@ -1916,15 +1949,18 @@ class Agent:
             for item in data.get("actions") or extra.get("actions") or []:
                 if isinstance(item, dict) and (item.get("action") or item.get("id")):
                     action = item.get("action") or item.get("id")
-                    actions.append((action, item.get("title") or action))
+                    actions.append((action, item.get("title") or action, item.get("uri")))
                 elif isinstance(item, str):
                     actions.append((item, item))
             image = data.get("image") or extra.get("image")
+            # click opens a link: 'url' (iOS app layout) or 'clickAction' (Android app layout)
+            url = (data.get("url") or extra.get("url") or data.get("clickAction")
+                   or extra.get("clickAction"))
             high = str(data.get("priority") or extra.get("priority") or "").lower() in (
                 "high", "urgent", "critical")
         if message:
             log.info("Notification received")
-            show_notification(title[:200], message[:2000], actions, image, high)
+            show_notification(title[:200], message[:2000], actions, image, high, url)
 
     # ---- MQTT ------------------------------------------------------------ #
     def _publish_discovery(self, client):

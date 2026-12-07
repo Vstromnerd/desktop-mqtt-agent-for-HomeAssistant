@@ -29,6 +29,7 @@ data:
         "message": "The laundry is done",
         "actions": [{"action": "laundry_done", "title": "On my way"}],
         "image": "https://example.com/laundry.png",
+        "url": "https://homeassistant.local:8123/lovelace/laundry",
         "priority": "high"} | to_json }}
 ```
 
@@ -36,11 +37,26 @@ data:
 | --- | --- |
 | `title` | Title; default `Home Assistant` |
 | `message` | Text (required) |
-| `actions` | Up to 5 buttons: `{"action": "<id>", "title": "<label>"}`. A press fires the Action event. |
+| `actions` | Up to 5 buttons: `{"action": "<id>", "title": "<label>"}`. A press fires the Action event. A button with `"uri": "https://..."` opens that link instead, as in the mobile app. |
 | `image` | URL that the PC can download, or a file path on the PC. Shown large in the notification. |
+| `url` | Link that opens when the notification itself is clicked. `clickAction` (Android app layout) works too. Only `http` and `https` links are opened. |
 | `priority` | `high` shows an important notification (Windows 11) or a critical one (Linux) |
 
 Fields may also be placed under `data`, as with the mobile app.
+
+### Through the notify entity
+
+`notify.send_message` sends its message unchanged, so the same JSON can go in `message`. Home Assistant turns a message that reads as a Python dict into one before it is sent, so add a field with a `null` value (for example `"image": null`): the message then stays text.
+
+```yaml
+action: notify.send_message
+target:
+  entity_id: notify.my_pc_notification
+data:
+  message: >
+    {{ dict(title="Front door", message="Someone is at the door",
+            url="https://homeassistant.local:8123/lovelace/cameras", image=none) | to_json }}
+```
 
 ## The Action event
 
