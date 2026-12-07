@@ -28,7 +28,7 @@ The PC then appears under **Settings → Devices & services → MQTT**.
 
 ### Upgrading
 
-From version 1.8 on, Home Assistant shows an *Agent* update for each PC when a new version is on GitHub: press *Install*. The agent then updates itself and restarts within a minute.
+From version 1.8 on, Home Assistant shows an *Agent* update for each PC when a new version is on GitHub: press *Install*. The agent then updates itself and restarts within a minute. From version 1.9 on, the tray menu offers the same: *Install update…*. Nothing is installed without someone choosing to.
 
 By hand: extract the new version over the existing folder and run `INSTALL.bat` again. The existing `config.ini`, the stored password and all entity IDs are kept.
 

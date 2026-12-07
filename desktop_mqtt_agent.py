@@ -39,7 +39,7 @@ import psutil
 APP_NAME = "Desktop MQTT Agent for Home Assistant"
 APP_SHORT = "Desktop MQTT Agent"   # older name; still used to recognise our tray icon
 APP_SLUG = "desktop_mqtt_agent"
-VERSION = "1.8.0"
+VERSION = "1.9.0"
 BASE_DIR = Path(__file__).resolve().parent
 IS_WINDOWS = sys.platform == "win32"
 IS_LINUX = sys.platform.startswith("linux")
@@ -89,6 +89,7 @@ NAMES = {
         "logoff_btn": "Log off", "sleep_timer": "Sleep timer", "timer_off": "Off",
         "cancel_btn": "Cancel shut down", "clipboard": "Clipboard",
         "action_event": "Action", "privacy": "Privacy mode", "update": "Agent",
+        "win_updates": "Windows updates",
         "cpu_temp": "CPU temperature", "gpu_temp": "GPU temperature", "gpu_load": "GPU usage",
         "model": "Windows PC", "model_linux": "Linux PC",
         "disk_linux": "System disk usage",
@@ -116,6 +117,7 @@ NAMES = {
         "logoff_btn": "Afmelden", "sleep_timer": "Slaaptimer", "timer_off": "Uit",
         "cancel_btn": "Afsluiten annuleren", "clipboard": "Klembord",
         "action_event": "Actie", "privacy": "Privacymodus", "update": "Agent",
+        "win_updates": "Windows-updates",
         "cpu_temp": "CPU-temperatuur", "gpu_temp": "GPU-temperatuur", "gpu_load": "GPU-gebruik",
         "model": "Windows-pc", "model_linux": "Linux-pc",
         "disk_linux": "Systeemschijf gebruik",
@@ -148,7 +150,7 @@ DEFAULTS = {
               "camera_mic": "true", "network_speed": "true",
               "audio_control": "true", "media_info": "true", "power_mode": "true",
               "clipboard": "true", "extra_disks": "true", "restart_pending": "true",
-              "updates": "true"},
+              "windows_updates": "true", "updates": "true"},
     "lhm": {"enabled": "false", "url": "http://localhost:8085/data.json",
             "cpu_temp": "Temperatures/Core (Tctl/Tdie)",
             "gpu_temp": "Temperatures/GPU Core",
@@ -1418,6 +1420,67 @@ def restart_pending():
     return None
 
 
+# Windows Update: which updates are waiting to be installed. The search asks the
+# Windows Update service and can take a minute, so it runs in a thread a few times a day.
+WINUPDATE_CHECK_HOURS = 4
+WINUPDATE = {"count": None, "titles": [], "checked": 0, "running": False}
+_WIN_UPDATE_SCRIPT = r"""
+$ErrorActionPreference = 'Stop'
+$searcher = (New-Object -ComObject Microsoft.Update.Session).CreateUpdateSearcher()
+$result = $searcher.Search("IsInstalled=0 and IsHidden=0")
+$titles = @($result.Updates | ForEach-Object { $_.Title })
+ConvertTo-Json -Compress -InputObject @{ count = $titles.Count; titles = $titles }
+"""
+
+
+def windows_updates():
+    """(count, titles) of updates Windows Update has found but not installed yet,
+    or (None, []) when the search fails. Slow: call it from a thread."""
+    if not IS_WINDOWS:
+        return None, []
+    encoded = base64.b64encode(_WIN_UPDATE_SCRIPT.encode("utf-16-le")).decode()
+    try:
+        out = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive",
+                              "-EncodedCommand", encoded], capture_output=True,
+                             timeout=300, creationflags=CREATE_NO_WINDOW)
+        data = json.loads(out.stdout.decode("utf-8", errors="ignore").strip() or "{}")
+    except (OSError, subprocess.TimeoutExpired, ValueError) as exc:
+        log.debug("Windows Update search failed: %s", exc)
+        return None, []
+    if "count" not in data:
+        log.debug("Windows Update search failed: %s",
+                  out.stderr.decode("utf-8", errors="ignore").strip()[:300])
+        return None, []
+    titles = data.get("titles") or []
+    if isinstance(titles, str):
+        titles = [titles]
+    return int(data["count"]), [str(t)[:200] for t in titles][:20]
+
+
+def check_windows_updates(on_change=None, force=False):
+    """Refreshes WINUPDATE at most every few hours, in a thread."""
+    if WINUPDATE["running"] or (not force and time.time() - WINUPDATE["checked"]
+                                < WINUPDATE_CHECK_HOURS * 3600):
+        return
+    WINUPDATE.update(running=True, checked=time.time())
+
+    def work():
+        try:
+            count, titles = windows_updates()
+            if count is None:
+                WINUPDATE["checked"] = time.time() - WINUPDATE_CHECK_HOURS * 3600 + 1800
+                return  # keep the last result; try again in 30 min
+            changed = (count, titles) != (WINUPDATE["count"], WINUPDATE["titles"])
+            WINUPDATE.update(count=count, titles=titles)
+            if changed:
+                log.info("Windows updates waiting: %s", count)
+                if on_change:
+                    on_change()
+        finally:
+            WINUPDATE["running"] = False
+    threading.Thread(target=work, daemon=True, name="windows-updates").start()
+
+
 _SKIP_FS = {"squashfs", "tmpfs", "overlay", "devtmpfs", "proc", "sysfs", "iso9660",
             "fuse.portal", "nsfs", "autofs"}
 
@@ -1584,6 +1647,7 @@ class Agent:
         if self.network_speed:
             self.net.read()  # prime
         self.disconnects = []
+        self.woke_at = 0            # when the PC last woke up from sleep
         self.duplicate_warned = 0
         self.audio = cfg.getboolean("agent", "audio_control")
         self.has_volume = self.audio and get_volume()[0] is not None
@@ -1593,6 +1657,7 @@ class Agent:
         self.clipboard = cfg.getboolean("agent", "clipboard")
         self.drives = extra_drives() if cfg.getboolean("agent", "extra_disks") else {}
         self.check_restart = cfg.getboolean("agent", "restart_pending")
+        self.win_updates = IS_WINDOWS and cfg.getboolean("agent", "windows_updates")
         self.updates = cfg.getboolean("agent", "updates")
         self.update_published = None
         self.restart_state, self.restart_checked = None, 0
@@ -1759,6 +1824,13 @@ class Agent:
                 "state_topic": self.state_topic,
                 "value_template": "{{ 'ON' if value_json.restart_pending else 'OFF' }}",
                 "icon": "mdi:restart-alert", "entity_category": "diagnostic"}
+        if self.win_updates:
+            cmps["win_updates"] = self._sensor(
+                "win_updates", icon="mdi:microsoft-windows", state_class="measurement",
+                entity_category="diagnostic",
+                json_attributes_topic=self.state_topic,
+                json_attributes_template="{{ {'updates': value_json.win_update_titles or []}"
+                                         " | tojson }}")
         for key, (label, _mount) in self.drives.items():
             cmps[key] = self._sensor(key, name=self.t["disk_x"].format(label),
                                      unit_of_measurement="%", state_class="measurement",
@@ -1918,6 +1990,10 @@ class Agent:
                 self.restart_state = restart_pending()
                 self.restart_checked = time.time()
             state["restart_pending"] = bool(self.restart_state)
+        if self.win_updates:
+            check_windows_updates(on_change=self.refresh_now.set)
+            state["win_updates"] = WINUPDATE["count"]
+            state["win_update_titles"] = WINUPDATE["titles"]
         for key, (_label, mount) in self.drives.items():
             try:
                 state[key] = round(psutil.disk_usage(mount).percent, 1)
@@ -1979,8 +2055,10 @@ class Agent:
             self.client.publish(self.update_topic, json.dumps(state), qos=1, retain=True)
             self.update_published = state
 
-    def start_update(self):
-        if not self.updates:
+    def start_update(self, local=False):
+        """Installs the newest version. From Home Assistant only with updates = true;
+        from the tray app (someone at this PC asked for it) always."""
+        if not self.updates and not local:
             log.warning("Update refused (updates = false)")
             return
         if UPDATE["in_progress"]:
@@ -2126,6 +2204,9 @@ class Agent:
             log.info("Action '%s' (%s)", event["action"], event["source"])
             if self.client is not None and self.client.is_connected():
                 self.client.publish(self.event_topic, json.dumps(event), qos=1)
+        elif kind == "update":
+            log.info("Update requested from the tray app")
+            self.start_update(local=True)
         elif kind == "privacy":
             minutes = req.get("minutes")
             set_privacy(minutes)
@@ -2260,7 +2341,10 @@ class Agent:
 
     def _handle_disconnect(self, reason_code):
         # paho sometimes reports one disconnect twice (keepalive timeout): log it once.
-        if self.connected:
+        if self.connected and time.time() - self.woke_at < 90:
+            # Expected: the broker dropped the connection while the PC slept.
+            log.info("Connection from before sleep closed (%s); reconnecting", reason_code)
+        elif self.connected:
             log.warning("Disconnected from MQTT broker (%s); paho reconnects automatically",
                         reason_code)
             self.last_error = f"Disconnected: {reason_code}"
@@ -2365,6 +2449,8 @@ class Agent:
         woke_up = now - last_tick > self.interval + 20
         if woke_up:
             log.info("PC woke up from sleep")
+            self.woke_at = now
+            self._drop_stale_connection(now - last_tick)
         # After a sleep command, send nothing until the PC has actually slept
         # (or, if sleep didn't happen, carry on after 2 minutes).
         if self.suspended_at and (woke_up or now - self.suspended_at > 120):
@@ -2387,6 +2473,27 @@ class Agent:
         self.write_status()
         self._wait(self.interval)
         return now
+
+    def _drop_stale_connection(self, slept):
+        """After a long sleep the broker has already dropped us (keepalive), but paho only
+        notices after a while, so Home Assistant shows the PC as unavailable for up to a
+        minute. Closing the old socket makes paho reconnect within seconds."""
+        keepalive = self.cfg.getint("mqtt", "keepalive")
+        if slept < keepalive * 1.5 or not self.client.is_connected():
+            return  # short sleep: the connection may well still be alive
+        sock = self.client.socket()
+        if sock is None:
+            return
+        try:
+            sock.shutdown(socket.SHUT_RDWR)  # the network thread sees this as a lost connection
+        except OSError:
+            return
+        # Give paho a few seconds to reconnect, so this round's status goes out right away.
+        self.stop_event.wait(1)
+        for _ in range(8):
+            if self.stop_event.is_set() or self.client.is_connected():
+                break
+            self.stop_event.wait(1)
 
     def _shutdown(self):
         try:

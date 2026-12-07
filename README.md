@@ -7,10 +7,10 @@ Publishes the status of a Windows or Linux PC to [Home Assistant](https://www.ho
 ## Features
 
 - **Presence:** locked, in use, idle time, active app, camera and microphone in use, do not disturb.
-- **System:** CPU, memory, disk and GPU usage, temperatures, network speed, restart pending, battery.
+- **System:** CPU, memory, disk and GPU usage, temperatures, network speed, restart pending, Windows updates waiting, battery.
 - **Controls:** lock, sleep, shut down, restart, log off, sleep timer, screen off, volume, audio output, media keys, power mode, clipboard.
 - **Notifications** from Home Assistant on the PC, with buttons, images and links, in the same layout as the mobile app. A tag replaces or removes an earlier notification.
-- **Updates from Home Assistant:** an update entity shows when a new version is on GitHub and installs it.
+- **Updates when you choose:** an update entity in Home Assistant and the tray menu show when a new version is on GitHub and install it.
 - **Own buttons** that run a command on the PC, and tray menu items that trigger automations.
 - **Tray app** with a settings window; changes apply without a restart.
 - Entity names in English or Dutch.

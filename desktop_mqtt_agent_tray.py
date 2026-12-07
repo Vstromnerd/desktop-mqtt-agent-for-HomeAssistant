@@ -497,6 +497,7 @@ class SettingsWindow(QDialog):
             "media_info": box("What's playing (title, artist, app)"),
             "extra_disks": box("Usage of other drives"),
             "restart_pending": box("'Restart pending' after updates"),
+            "windows_updates": box("Number of Windows updates waiting to be installed"),
             "allow_power_commands": box("Sleep, shut down, restart, log off, sleep timer"),
             "media_controls": box("Media buttons (play/pause, next, previous)"),
             "audio_control": box("Volume slider, mute and audio output choice"),
@@ -518,6 +519,8 @@ class SettingsWindow(QDialog):
         fs = QFormLayout(sensors)
         for key in ("camera_mic", "network_speed", "media_info", "extra_disks", "restart_pending"):
             fs.addRow(self.flags[key])
+        if core.IS_WINDOWS:
+            fs.addRow(self.flags["windows_updates"])
 
         buttons = QGroupBox("Controls in Home Assistant")
         form2 = QFormLayout(buttons)
@@ -869,7 +872,7 @@ READING_LABELS = {
     "now_playing": "Now playing", "media_status": "Media status", "power_mode": "Power mode",
     "restart_pending": "Restart pending", "gpu_mem": "GPU memory usage",
     "gpu_power": "GPU power", "sleep_timer": "Sleep timer", "sleep_at": "Goes to sleep at",
-    "privacy": "Privacy mode",
+    "privacy": "Privacy mode", "win_updates": "Windows updates",
 }
 _UNITS = {"cpu": " %", "ram": " %", "disk": " %", "battery": " %", "gpu_load": " %",
           "cpu_temp": " °C", "gpu_temp": " °C", "idle": " s",
@@ -955,7 +958,7 @@ class Tray(QObject):
         self.menu.addAction(self.status_action)
         self.update_action = QAction("", self.menu)
         self.update_action.setVisible(False)
-        self.update_action.triggered.connect(self._open_update)
+        self.update_action.triggered.connect(self._ask_update)
         self.menu.addAction(self.update_action)
         self.menu.addSeparator()
         self.ha_menu = self.menu.addMenu("Home Assistant")
@@ -982,6 +985,7 @@ class Tray(QObject):
         self.problem_since = None   # when the agent stopped being connected
         self.alerted = False
         self.update_url = None
+        self.update_version = None
         self.update_found.connect(self._show_update)
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.refresh)
@@ -1061,19 +1065,43 @@ class Tray(QObject):
         threading.Thread(target=work, daemon=True).start()
 
     def _show_update(self, version, url):
-        self.update_url = url
-        self.update_action.setText(f"Update available: version {version}")
+        self.update_url, self.update_version = url, version
+        self.update_action.setText(f"Install update (version {version})…")
         self.update_action.setVisible(True)
         if _load_tray_state().get("notified_version") != version:
             self.tray.showMessage(core.APP_NAME, f"Version {version} is available. Install it "
-                                  "with the Agent update in Home Assistant, or download it "
-                                  "from the tray menu.",
-                                  self.icons["connected"], 10000)
+                                  "from the tray menu, or with the Agent update in Home "
+                                  "Assistant.", self.icons["connected"], 10000)
             _save_tray_state(notified_version=version)
 
-    def _open_update(self):
-        if self.update_url:
+    def _ask_update(self):
+        """Nothing installs by itself: the user chooses when, here or in Home Assistant."""
+        box = QMessageBox()
+        box.setWindowTitle(core.APP_NAME)
+        box.setIcon(QMessageBox.Question)
+        box.setText(f"Install version {self.update_version}? You are running {core.VERSION}.")
+        box.setInformativeText("The agent downloads the new version from GitHub, keeps your "
+                               "settings and restarts. This takes about a minute.")
+        install = box.addButton("Install now", QMessageBox.AcceptRole)
+        changes = box.addButton("What's new", QMessageBox.HelpRole)
+        box.addButton(QMessageBox.Cancel)
+        box.exec()
+        if box.clickedButton() is changes and self.update_url:
             QDesktopServices.openUrl(QUrl(self.update_url))
+        elif box.clickedButton() is install:
+            try:
+                core.queue_request({"type": "update"})
+            except OSError as exc:
+                QMessageBox.warning(None, core.APP_NAME, f"Could not start the update: {exc}")
+                return
+            self.update_action.setText("Installing update…")
+            self.update_action.setEnabled(False)
+            self.tray.showMessage(core.APP_NAME, "Installing the update; the agent restarts "
+                                  "in about a minute.", self.icons["connected"], 8000)
+            # On success the new tray app replaces this one; otherwise offer it again.
+            QTimer.singleShot(180_000, lambda: (
+                self.update_action.setEnabled(True),
+                self._show_update(self.update_version, self.update_url)))
 
     # ---- status ----------------------------------------------------------- #
     def refresh(self):
