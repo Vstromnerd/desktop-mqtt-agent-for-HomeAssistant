@@ -59,6 +59,10 @@ The PC then appears under **Settings → Devices & services → MQTT**.
 
 Anyone who can publish to your MQTT broker can use the controls of the PC. Use a broker with authentication, and turn off the controls you don't need. See [Configuration](docs/configuration.md#security).
 
+## Author
+
+Made by [Vstromnerd](https://github.com/Vstromnerd).
+
 ## License
 
 [MIT](LICENSE). This is a community project and is not affiliated with or endorsed by Home Assistant or the Open Home Foundation.
