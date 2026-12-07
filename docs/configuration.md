@@ -43,7 +43,8 @@ The agent watches the file and applies changes within a few seconds, without a r
 | `clipboard` | `true` | Clipboard text entity |
 | `extra_disks` | `true` | Usage of drives other than the system drive |
 | `restart_pending` | `true` | *Restart pending* after updates |
-| `updates` | `true` | *Agent* update entity: shows a new version on GitHub and installs it from Home Assistant |
+| `windows_updates` | `true` | *Windows updates*: number of updates waiting, checked every 4 hours (Windows only) |
+| `updates` | `true` | *Agent* update entity: shows a new version on GitHub and installs it from Home Assistant. The tray menu can always install a new version, also with `updates = false` |
 
 Lock, Screen off, Privacy mode and the Action event are always available.
 

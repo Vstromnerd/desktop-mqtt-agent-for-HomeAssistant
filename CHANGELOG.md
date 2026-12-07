@@ -2,6 +2,12 @@
 
 > **Linux:** the features added since 1.4 are written for Linux but not yet tested on a real Linux desktop. Windows is tested.
 
+## 1.9.0
+
+- **Windows updates:** a *Windows updates* sensor shows how many updates Windows Update has found but not installed yet, with their titles as the `updates` attribute. Checked every 4 hours in the background. Windows only; turn it off with `windows_updates = false`.
+- **Install updates from the tray:** when a new version of the agent is available, the tray menu offers *Install update…*. Nothing installs by itself: you choose when, in the tray menu or with the *Agent* update in Home Assistant. The tray works even with `updates = false`, because someone at the PC asked for it.
+- **Faster back online after sleep:** after a sleep longer than the keepalive, the agent closes the old connection right away instead of waiting for it to time out, so Home Assistant shows the PC as available again within seconds. That expected disconnect is logged as information, not as a warning.
+
 ## 1.8.0
 
 - **Updates from Home Assistant:** an *Agent* update entity shows the installed version and the newest one on GitHub, checked every 6 hours. *Install* downloads the new version over the agent's folder (keeping `config.ini` and the stored password), updates the Python packages and restarts the agent. Turn it off with `updates = false`.

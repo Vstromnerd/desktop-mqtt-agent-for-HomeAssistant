@@ -21,6 +21,7 @@ The setting in brackets turns an entity on or off; see [Configuration](configura
 | Network download, Network upload | kB/s since the previous reading (`network_speed`) |
 | Now playing | Artist and title, with title, artist and app as attributes (`media_info`) |
 | Media status | `playing`, `paused`, `stopped` or `idle` (`media_info`) |
+| Windows updates | Number of updates Windows Update has found but not installed yet, checked every 4 hours; their titles are in the `updates` attribute. Windows only (`windows_updates`) |
 | CPU temperature, GPU temperature, GPU usage, GPU memory usage, GPU power | Built in on Linux; on Windows through LibreHardwareMonitor |
 
 ## Binary sensors
