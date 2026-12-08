@@ -2,6 +2,11 @@
 
 > **Linux:** the features added since 1.4 are written for Linux but not yet tested on a real Linux desktop. Windows is tested.
 
+## 1.9.1
+
+- Fixed: after installing an update (from Home Assistant or the tray) the agent did not start again on Windows. A console window opened with "Cannot find \\\\" instead, because `cmd.exe` misread the quoting. The restart now runs without `cmd.exe` and without a window.
+- As a safety net, the tray app starts the agent when it finds it stopped right after an update. This also brings the agent back when updating from 1.8.0 or 1.9.0, which still use the old restart.
+
 ## 1.9.0
 
 - **Windows updates:** a *Windows updates* sensor shows how many updates Windows Update has found but not installed yet, with their titles as the `updates` attribute. Checked every 4 hours in the background. Windows only; turn it off with `windows_updates = false`.

@@ -39,7 +39,7 @@ import psutil
 APP_NAME = "Desktop MQTT Agent for Home Assistant"
 APP_SHORT = "Desktop MQTT Agent"   # older name; still used to recognise our tray icon
 APP_SLUG = "desktop_mqtt_agent"
-VERSION = "1.9.0"
+VERSION = "1.9.1"
 BASE_DIR = Path(__file__).resolve().parent
 IS_WINDOWS = sys.platform == "win32"
 IS_LINUX = sys.platform.startswith("linux")
@@ -1142,18 +1142,39 @@ def install_update(on_done):
     on_done(True)
 
 
+# Runs in a separate pythonw process (no console window): waits until this agent has
+# exited, then starts it again through the scheduled task, or directly if there is none.
+_RESTART_HELPER = """
+import subprocess, sys, time
+import psutil
+pid, task, script, folder = int(sys.argv[1]), sys.argv[2], sys.argv[3], sys.argv[4]
+end = time.time() + 60
+while psutil.pid_exists(pid) and time.time() < end:
+    time.sleep(0.5)
+time.sleep(1)
+try:
+    ok = subprocess.run(["schtasks", "/Run", "/TN", task], capture_output=True,
+                        creationflags=0x08000000).returncode == 0
+except (OSError, ValueError):
+    ok = False
+if not ok:
+    subprocess.Popen([sys.executable, script], cwd=folder)
+"""
+
+
 def restart_agent():
     """Starts the agent again after this copy has stopped (the instance lock is freed then)."""
     if IS_WINDOWS:
-        script = BASE_DIR / "desktop_mqtt_agent.py"
         exe = sys.executable
         if exe.lower().endswith("python.exe"):
             exe = exe[:-10] + "pythonw.exe"
-        # The scheduled task if it exists, otherwise the script directly.
-        cmd = (f'timeout /t 5 /nobreak >nul & schtasks /Run /TN "{TASK_NAME}" >nul 2>&1 '
-               f'|| start "" "{exe}" "{script}"')
-        subprocess.Popen(["cmd.exe", "/c", cmd], creationflags=CREATE_NO_WINDOW
-                         | subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP)
+        # Arguments as a list, no cmd.exe: cmd does not understand the quoting Python
+        # adds, which made 1.8.0 and 1.9.0 show "Cannot find \\" instead of restarting.
+        subprocess.Popen([exe, "-c", _RESTART_HELPER, str(os.getpid()), TASK_NAME,
+                          str(BASE_DIR / "desktop_mqtt_agent.py"), str(BASE_DIR)],
+                         cwd=str(BASE_DIR), close_fds=True,
+                         creationflags=subprocess.DETACHED_PROCESS
+                         | subprocess.CREATE_NEW_PROCESS_GROUP)
     # Linux: the systemd service has Restart=on-failure; main() exits with code 3.
 
 
