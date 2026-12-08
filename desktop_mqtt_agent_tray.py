@@ -997,6 +997,10 @@ class Tray(QObject):
         self.visibility_timer = QTimer(self)
         self.visibility_timer.timeout.connect(self._apply_visibility)
         self.visibility_timer.start(5000)
+        # Right after an update this tray app restarts with the new files. If the agent
+        # did not come back by itself (it is stopped and its last status is from the old
+        # version), start it.
+        QTimer.singleShot(45_000, self._start_after_update)
         # Update check: shortly after start, then once a day.
         QTimer.singleShot(30_000, self.check_update)
         self.update_timer = QTimer(self)
@@ -1102,6 +1106,13 @@ class Tray(QObject):
             QTimer.singleShot(180_000, lambda: (
                 self.update_action.setEnabled(True),
                 self._show_update(self.update_version, self.update_url)))
+
+    def _start_after_update(self):
+        state, data = read_status()
+        if state == "stopped" and data.get("version") and data["version"] != core.VERSION:
+            self.tray.showMessage(core.APP_NAME, f"Starting the agent after the update to "
+                                  f"version {core.VERSION}.", self.icons["connected"], 8000)
+            self.window.do_restart()
 
     # ---- status ----------------------------------------------------------- #
     def refresh(self):
